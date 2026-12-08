@@ -9,33 +9,54 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 st.set_page_config(
-    page_title="Job Title Matching",
-    page_icon="🎯",
+    page_title="Cascade Retrieval",
+    page_icon="🔎",
     layout="centered",
 )
 
 st.markdown(
     """
     <style>
+      /* Hide Streamlit chrome — same overrides as the RAG demo */
       #MainMenu { visibility: hidden; }
       header[data-testid="stHeader"] { visibility: hidden; }
       footer { visibility: hidden; }
       .stDeployButton { display: none; }
       [data-testid="stSidebar"] { display: none; }
       [data-testid="stSidebarCollapsedControl"] { display: none; }
-      [data-testid="stStatusWidget"] { visibility: hidden; }
+      [data-testid="stStatusWidget"] { display: none; }
       .stApp > footer { display: none; }
+      .viewerBadge_container__1QSob { display: none; }
+      #viewerBadge { display: none; }
       [class*="viewerBadge"] { display: none; }
       [class*="StreamlitFooter"] { display: none; }
       .block-container { padding-top: 1.5rem; padding-bottom: 1.5rem; }
 
-      /* Estilo de score alineado a la derecha, tipo tabla */
-      .score-cell {
-        text-align: right;
-        margin: 0;
+      /* Result row: title on the left, score on the right */
+      .result-row {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 16px;
+        padding: 12px 16px;
+        margin-bottom: 6px;
+        border-radius: 10px;
+        background: #ffffff;
+        border: 1px solid #f0eee8;
+      }
+      .result-row .title {
+        font-weight: 550;
+      }
+      .result-row .rank {
+        color: #6b7280;
+        font-weight: 500;
+        margin-right: 8px;
+      }
+      .result-row .score {
         font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
         font-size: 0.88rem;
         color: #6b7280;
+        flex-shrink: 0;
       }
     </style>
     """,
@@ -51,7 +72,7 @@ from src.data_loader import load_queries
 
 
 # ------------------------------------------------------------------
-# Precarga (antes de pintar cualquier UI)
+# Precarga
 # ------------------------------------------------------------------
 if "app_ready" not in st.session_state:
     with st.spinner("Loading embedding model…"):
@@ -82,21 +103,27 @@ if not st.session_state.available_langs:
 # ------------------------------------------------------------------
 head_left, head_right = st.columns([4, 1], vertical_alignment="center")
 with head_left:
-    st.markdown("### Intelligent Job Title Matching")
+    st.markdown("### Multilingual Job Title Search")
     st.caption(
-        "Type a job title in English. Pick a target language for the results."
+        "A three-stage retrieval pipeline: dense retrieval → ranking fusion → re-ranking."
     )
 with head_right:
     with st.popover("ℹ️ Info", use_container_width=True):
         st.markdown(
-            "**Simplified demo.** The original thesis placed **3rd globally** in "
-            "TalentCLEF 2025 with a 3-model cascade + cross-encoder re-ranking. "
-            "This demo reproduces the *shape* of that pipeline with a single "
-            "multilingual encoder.\n\n"
-            "**Model:** `intfloat/multilingual-e5-small` (CPU-only).\n\n"
-            "**Queries:** English job titles.\n\n"
-            "**Results:** matched against the corpus of the selected target language.\n\n"
-            "**Pipeline:** dense retrieval → ranking fusion → re-ranking.\n\n"
+            "**What is this?**\n\n"
+            "A semantic search engine that retrieves job titles across languages "
+            "using a classic IR cascade.\n\n"
+            "**The pipeline**\n\n"
+            "1. **Candidate generation** — a bi-encoder embeds the query and every "
+            "candidate; cosine similarity selects the top 50.\n"
+            "2. **Score fusion** — two independent similarity signals are combined "
+            "via weighted sum to reduce single-signal bias.\n"
+            "3. **Re-ranking** — the top 10 are re-encoded with refined prompts and "
+            "re-scored for final selection.\n\n"
+            "**About this demo**\n\n"
+            "Single-model simplification of the original system, which placed **3rd "
+            "globally** in TalentCLEF 2025 with a 3-model ensemble + cross-encoder "
+            "re-ranking.\n\n"
             "---\n\n"
             "[Thesis repository](https://github.com/davidgc14/TalentCLEF-TaskA)  \n"
             "*Built by David García Curbelo*"
@@ -134,19 +161,14 @@ if samples:
 
 
 # ------------------------------------------------------------------
-# Fila única: [texto] [idioma (segmented)] [botón]
+# Fila única: [texto] [idioma] [botón]
 # ------------------------------------------------------------------
 if "query_input" not in st.session_state:
     st.session_state.query_input = ""
 if "last_processed_key" not in st.session_state:
     st.session_state.last_processed_key = ("", "")
 
-LANG_SHORT = {
-    "english": "EN",
-    "spanish": "ES",
-    "german": "DE",
-    "chinese": "ZH",
-}
+LANG_SHORT = {"english": "EN", "spanish": "ES", "german": "DE", "chinese": "ZH"}
 
 col_q, col_l, col_b = st.columns([3, 2, 1], vertical_alignment="bottom")
 with col_q:
@@ -208,21 +230,21 @@ if should_run:
 
     results = list(zip(s3["titles"], s3["candidates"]))
 
-    # Si target = inglés y el top-1 coincide exactamente con la query, se descarta
     if lang_key == "english" and results:
         if results[0][0].strip().lower() == current.lower():
             results = results[1:]
 
     results = results[:STAGE3_K]
 
-    st.markdown(f"### Top {len(results)} matches")
+    st.markdown(f"### Top {len(results)} retrieved")
 
     for rank, (title, (_, score)) in enumerate(results, start=1):
-        col_title, col_score = st.columns([7, 1.5], vertical_alignment="center")
-        with col_title:
-            st.markdown(f"**{rank}.** {title}")
-        with col_score:
-            st.markdown(
-                f"<p class='score-cell'>{score:.3f}</p>",
-                unsafe_allow_html=True,
-            )
+        st.markdown(
+            f"""
+            <div class="result-row">
+              <div class="title"><span class="rank">{rank}.</span>{title}</div>
+              <div class="score">{score:.3f}</div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
