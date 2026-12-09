@@ -72,7 +72,7 @@ from src.data_loader import load_queries
 
 
 # ------------------------------------------------------------------
-# Precarga
+# Preload
 # ------------------------------------------------------------------
 if "app_ready" not in st.session_state:
     with st.spinner("Loading embedding model…"):
@@ -99,7 +99,7 @@ if not st.session_state.available_langs:
 
 
 # ------------------------------------------------------------------
-# Cabecera
+# Header
 # ------------------------------------------------------------------
 head_left, head_right = st.columns([4, 1], vertical_alignment="center")
 with head_left:
@@ -112,7 +112,9 @@ with head_right:
         st.markdown(
             "**What is this?**\n\n"
             "A semantic search engine that retrieves job titles across languages "
-            "using a classic IR cascade.\n\n"
+            "using a classic IR cascade.\n"
+            "Single-model simplification of the original system, which placed **3rd "
+            "position** in TalentCLEF 2025.\n\n"
             "**The pipeline**\n\n"
             "1. **Candidate generation** — a bi-encoder embeds the query and every "
             "candidate; cosine similarity selects the top 50.\n"
@@ -120,10 +122,6 @@ with head_right:
             "via weighted sum to reduce single-signal bias.\n"
             "3. **Re-ranking** — the top 10 are re-encoded with refined prompts and "
             "re-scored for final selection.\n\n"
-            "**About this demo**\n\n"
-            "Single-model simplification of the original system, which placed **3rd "
-            "globally** in TalentCLEF 2025 with a 3-model ensemble + cross-encoder "
-            "re-ranking.\n\n"
             "---\n\n"
             "[Thesis repository](https://github.com/davidgc14/TalentCLEF-TaskA)  \n"
             "*Built by David García Curbelo*"
@@ -131,7 +129,23 @@ with head_right:
 
 
 # ------------------------------------------------------------------
-# Pills de ejemplo (siempre en inglés)
+# Session state defaults
+# ------------------------------------------------------------------
+defaults = {
+    "query_input": "",
+    "last_processed_key": ("", ""),
+    "last_pill": None,
+    "pending_query": None,
+    "reset_pills": False,
+    "force_run": False,
+}
+for k, v in defaults.items():
+    if k not in st.session_state:
+        st.session_state[k] = v
+
+
+# ------------------------------------------------------------------
+# Sample pills (always in English)
 # ------------------------------------------------------------------
 @st.cache_data(show_spinner=False)
 def _sample_english_titles(n: int = 4, seed: int = 42) -> list[str]:
@@ -143,6 +157,11 @@ def _sample_english_titles(n: int = 4, seed: int = 42) -> list[str]:
     return rng.sample(titles, n)
 
 
+# Reset the pills widget BEFORE instantiating it, if a click just happened
+if st.session_state.reset_pills:
+    st.session_state.sample_pills = None
+    st.session_state.reset_pills = False
+
 samples = _sample_english_titles()
 if samples:
     st.caption("Try one of these English queries:")
@@ -153,21 +172,24 @@ if samples:
         label_visibility="collapsed",
         key="sample_pills",
     )
-    if selected and selected != st.session_state.get("last_pill"):
+    if selected and selected != st.session_state.last_pill:
         st.session_state.last_pill = selected
-        st.session_state.query_input = selected
+        st.session_state.pending_query = selected
+        st.session_state.reset_pills = True
+        st.rerun()
     elif selected is None:
         st.session_state.last_pill = None
 
+# Apply pending_query to the text input BEFORE instantiating it
+if st.session_state.pending_query:
+    st.session_state.query_input = st.session_state.pending_query
+    st.session_state.force_run = True
+    st.session_state.pending_query = None
+
 
 # ------------------------------------------------------------------
-# Fila única: [texto] [idioma] [botón]
+# Single row: [text] [language] [button]
 # ------------------------------------------------------------------
-if "query_input" not in st.session_state:
-    st.session_state.query_input = ""
-if "last_processed_key" not in st.session_state:
-    st.session_state.last_processed_key = ("", "")
-
 LANG_SHORT = {"english": "EN", "spanish": "ES", "german": "DE", "chinese": "ZH"}
 
 col_q, col_l, col_b = st.columns([3, 2, 1], vertical_alignment="bottom")
@@ -194,15 +216,21 @@ with col_b:
 
 
 # ------------------------------------------------------------------
-# Decidir si ejecutar
+# Decide whether to run
 # ------------------------------------------------------------------
 current = (query or "").strip()
 current_key = (current, lang_key)
 
 should_run = False
 if current:
-    if submitted or current_key != st.session_state.last_processed_key:
+    if (
+        submitted
+        or current_key != st.session_state.last_processed_key
+        or st.session_state.force_run
+    ):
         should_run = True
+# Always reset force_run after evaluating it
+st.session_state.force_run = False
 
 
 # ------------------------------------------------------------------
